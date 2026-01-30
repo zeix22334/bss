@@ -1,0 +1,428 @@
+--[[
+    🐝 Bee Swarm Simulator: Полный автофарм
+    Автор: @erafox | Версия: Декабрь 2025
+    GitHub: https://github.com/zeix22334/bss
+    Запуск: loadstring(game:HttpGet("https://raw.githubusercontent.com/zeix22334/bss/main/farm.lua"))()
+]]
+
+-- ========== КОНФИГУРАЦИЯ ==========
+local Config = {
+    -- Основные
+    AutoFarm = false,
+    Speedhack = true,
+    WalkSpeed = 50,
+    
+    -- Фарм
+    FarmTokens = true,
+    FarmBubbles = true,
+    FarmField = true,
+    
+    -- Поля
+    SelectedField = "Sunflower Field",
+    Fields = {
+        "Sunflower Field",
+        "Mushroom Field", 
+        "Clover Field",
+        "Spider Field",
+        "Pineapple Patch",
+        "Cactus Field",
+        "Pumpkin Patch",
+        "Bamboo Field",
+        "Strawberry Field"
+    },
+    
+    -- Настройки
+    TeleportMethod = false,
+    TeleportSpeed = 0.2,
+    CollectRadius = 300,
+    FarmRadius = 100,
+    AntiBan = true
+}
+
+-- ========== СЕРВИСЫ ==========
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local PathfindingService = game:GetService("PathfindingService")
+
+local Player = Players.LocalPlayer
+local Character = Player.Character or Player.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+local RootPart = Character:WaitForChild("HumanoidRootPart")
+
+-- ========== GUI (RAYFIELD) ==========
+local Rayfield = loadstring(game:HttpGet('https://raw.githubusercontent.com/shlexware/Rayfield/main/source.lua'))()
+
+local Window = Rayfield:CreateWindow({
+    Name = "🐝 Bee Swarm Simulator | ER@FOX PRO",
+    LoadingTitle = "Загрузка интерфейса...",
+    LoadingSubtitle = "by @erafox | GitHub: zeix22334",
+    ConfigurationSaving = {
+        Enabled = true,
+        FolderName = "erafox_bee_swarm",
+        FileName = "config.json"
+    },
+    KeySystem = false,
+})
+
+-- ========== ПЕРЕМЕННЫЕ ==========
+local Farming = false
+local OriginalWalkSpeed = Humanoid.WalkSpeed
+
+-- ========== ФУНКЦИИ ДВИЖЕНИЯ ==========
+local function moveTo(position)
+    if Config.TeleportMethod then
+        -- Телепорт
+        RootPart.CFrame = CFrame.new(position + Vector3.new(0, 5, 0))
+        task.wait(Config.TeleportSpeed)
+    else
+        -- Бег через Pathfinding
+        local path = PathfindingService:CreatePath({
+            AgentRadius = 2,
+            AgentHeight = 5,
+            AgentCanJump = true
+        })
+        
+        path:ComputeAsync(RootPart.Position, position)
+        
+        if path.Status == Enum.PathStatus.Success then
+            local waypoints = path:GetWaypoints()
+            
+            for _, waypoint in pairs(waypoints) do
+                if not Farming then break end
+                
+                Humanoid:MoveTo(waypoint.Position)
+                
+                if waypoint.Action == Enum.PathWaypointAction.Jump then
+                    Humanoid.Jump = true
+                end
+                
+                local reached = false
+                local connection
+                connection = Humanoid.MoveToFinished:Connect(function()
+                    reached = true
+                    connection:Disconnect()
+                end)
+                
+                local timeout = 0
+                while not reached and timeout < 3 do
+                    timeout += task.wait()
+                end
+                
+                if Config.AntiBan then
+                    task.wait(math.random(0.1, 0.3))
+                end
+            end
+        end
+    end
+end
+
+-- ========== ПОИСК ПОЛЯ ==========
+local function findFieldPosition(fieldName)
+    for _, obj in pairs(Workspace:GetDescendants()) do
+        if obj:IsA("Model") or obj:IsA("Part") then
+            local name = obj.Name:lower()
+            local target = fieldName:lower()
+            
+            if name:find(target) or target:find(name) then
+                if obj:IsA("Part") then
+                    return obj.Position
+                elseif obj:IsA("Model") then
+                    return obj:GetPivot().Position
+                end
+            end
+        end
+    end
+    
+    local backupCoords = {
+        ["Sunflower Field"] = Vector3.new(15, 4, 77),
+        ["Mushroom Field"] = Vector3.new(119, 4, -29),
+        ["Clover Field"] = Vector3.new(-187, 4, -99),
+        ["Spider Field"] = Vector3.new(-108, 4, 171),
+        ["Pineapple Patch"] = Vector3.new(-275, 4, 282),
+        ["Cactus Field"] = Vector3.new(-327, 4, 115),
+        ["Pumpkin Patch"] = Vector3.new(332, 4, -163),
+        ["Bamboo Field"] = Vector3.new(321, 4, 194),
+        ["Strawberry Field"] = Vector3.new(5, 4, -177)
+    }
+    
+    return backupCoords[fieldName] or Vector3.new(0, 10, 0)
+end
+
+-- ========== ПОИСК ОБЪЕКТОВ ==========
+local function findObjects()
+    local objects = {}
+    
+    for _, obj in pairs(Workspace:GetDescendants()) do
+        if obj:IsA("Part") and (RootPart.Position - obj.Position).Magnitude <= Config.CollectRadius then
+            local name = obj.Name:lower()
+            
+            if Config.FarmTokens and (name:find("token") or name:find("coin") or name:find("treasure")) then
+                table.insert(objects, {
+                    Type = "Token",
+                    Part = obj,
+                    Position = obj.Position
+                })
+            end
+            
+            if Config.FarmBubbles and (name:find("bubble") or name:find("balloon") or name:find("pop")) then
+                table.insert(objects, {
+                    Type = "Bubble", 
+                    Part = obj,
+                    Position = obj.Position
+                })
+            end
+            
+            if Config.FarmField and (name:find("flower") or name:find("plant") or name:find("pollen")) then
+                table.insert(objects, {
+                    Type = "Flower",
+                    Part = obj,
+                    Position = obj.Position
+                })
+            end
+        end
+    end
+    
+    table.sort(objects, function(a, b)
+        return (RootPart.Position - a.Position).Magnitude < (RootPart.Position - b.Position).Magnitude
+    end)
+    
+    return objects
+end
+
+-- ========== СБОР ОБЪЕКТОВ ==========
+local function collectObject(obj)
+    if not obj or not obj.Part then return end
+    
+    moveTo(obj.Position)
+    
+    firetouchinterest(RootPart, obj.Part, 0)
+    task.wait(0.05)
+    firetouchinterest(RootPart, obj.Part, 1)
+    
+    if Config.AntiBan then
+        task.wait(math.random(0.1, 0.5))
+    end
+end
+
+-- ========== ОСНОВНОЙ ЦИКЛ ==========
+local function startFarm()
+    Farming = true
+    
+    while Farming and Config.AutoFarm do
+        if Config.FarmTokens or Config.FarmBubbles then
+            local objects = findObjects()
+            
+            for _, obj in pairs(objects) do
+                if not Farming then break end
+                if obj.Type == "Token" and Config.FarmTokens then
+                    collectObject(obj)
+                elseif obj.Type == "Bubble" and Config.FarmBubbles then
+                    collectObject(obj)
+                end
+            end
+        end
+        
+        if Config.FarmField and Config.SelectedField then
+            local fieldPos = findFieldPosition(Config.SelectedField)
+            moveTo(fieldPos)
+            
+            for i = 1, 20 do
+                if not Farming then break end
+                
+                local randomPos = fieldPos + Vector3.new(
+                    math.random(-Config.FarmRadius, Config.FarmRadius),
+                    0,
+                    math.random(-Config.FarmRadius, Config.FarmRadius)
+                )
+                
+                moveTo(randomPos)
+                
+                local nearby = findObjects()
+                for _, obj in pairs(nearby) do
+                    if obj.Type == "Flower" then
+                        collectObject(obj)
+                        break
+                    end
+                end
+                
+                task.wait(0.5)
+            end
+        end
+        
+        if Config.AntiBan then
+            task.wait(math.random(3, 7))
+        else
+            task.wait(1)
+        end
+    end
+end
+
+local function stopFarm()
+    Farming = false
+    Humanoid.WalkSpeed = OriginalWalkSpeed
+end
+
+-- ========== СПИДХАК ==========
+local function updateSpeed()
+    if Config.Speedhack then
+        Humanoid.WalkSpeed = Config.WalkSpeed
+    else
+        Humanoid.WalkSpeed = OriginalWalkSpeed
+    end
+end
+
+task.spawn(function()
+    while task.wait(1) do
+        if Config.Speedhack then
+            pcall(function()
+                Humanoid.WalkSpeed = Config.WalkSpeed
+            end)
+        end
+    end
+end)
+
+-- ========== ИНТЕРФЕЙС ==========
+local MainTab = Window:CreateTab("Главная", "rbxassetid://4483345998")
+local FarmTab = Window:CreateTab("Фарм", "rbxassetid://4483345998")
+local SettingsTab = Window:CreateTab("Настройки", "rbxassetid://4483345998")
+
+-- Главная
+MainTab:CreateToggle({
+    Name = "🔄 Автофарм",
+    CurrentValue = Config.AutoFarm,
+    Callback = function(value)
+        Config.AutoFarm = value
+        if value then
+            startFarm()
+        else
+            stopFarm()
+        end
+    end
+})
+
+MainTab:CreateToggle({
+    Name = "⚡ Спидхак",
+    CurrentValue = Config.Speedhack,
+    Callback = function(value)
+        Config.Speedhack = value
+        updateSpeed()
+    end
+})
+
+MainTab:CreateSlider({
+    Name = "Скорость",
+    Range = {16, 200},
+    Increment = 1,
+    Suffix = "studs/s",
+    CurrentValue = Config.WalkSpeed,
+    Callback = function(value)
+        Config.WalkSpeed = value
+        updateSpeed()
+    end
+})
+
+-- Фарм
+FarmTab:CreateToggle({
+    Name = "💰 Фармить токены",
+    CurrentValue = Config.FarmTokens,
+    Callback = function(value)
+        Config.FarmTokens = value
+    end
+})
+
+FarmTab:CreateToggle({
+    Name = "🎈 Лопать пузырьки",
+    CurrentValue = Config.FarmBubbles,
+    Callback = function(value)
+        Config.FarmBubbles = value
+    end
+})
+
+FarmTab:CreateToggle({
+    Name = "🌺 Фармить поле",
+    CurrentValue = Config.FarmField,
+    Callback = function(value)
+        Config.FarmField = value
+    end
+})
+
+FarmTab:CreateDropdown({
+    Name = "Выбор поля",
+    Options = Config.Fields,
+    CurrentOption = Config.SelectedField,
+    Callback = function(value)
+        Config.SelectedField = value
+    end
+})
+
+FarmTab:CreateSlider({
+    Name = "Радиус фарма",
+    Range = {50, 500},
+    Increment = 10,
+    Suffix = "studs",
+    CurrentValue = Config.FarmRadius,
+    Callback = function(value)
+        Config.FarmRadius = value
+    end
+})
+
+-- Настройки
+SettingsTab:CreateToggle({
+    Name = "📡 Телепорт (вместо бега)",
+    CurrentValue = Config.TeleportMethod,
+    Callback = function(value)
+        Config.TeleportMethod = value
+    end
+})
+
+SettingsTab:CreateSlider({
+    Name = "Скорость телепорта",
+    Range = {0.05, 1},
+    Increment = 0.05,
+    Suffix = "сек",
+    CurrentValue = Config.TeleportSpeed,
+    Callback = function(value)
+        Config.TeleportSpeed = value
+    end
+})
+
+SettingsTab:CreateSlider({
+    Name = "Радиус поиска",
+    Range = {100, 1000},
+    Increment = 50,
+    Suffix = "studs",
+    CurrentValue = Config.CollectRadius,
+    Callback = function(value)
+        Config.CollectRadius = value
+    end
+})
+
+SettingsTab:CreateToggle({
+    Name = "🛡️ Анти-бан система",
+    CurrentValue = Config.AntiBan,
+    Callback = function(value)
+        Config.AntiBan = value
+    end
+})
+
+SettingsTab:CreateButton({
+    Name = "⛔ Экстренная остановка",
+    Callback = function()
+        stopFarm()
+        Config.AutoFarm = false
+        Rayfield:Notify({
+            Title = "Скрипт остановлен",
+            Content = "Все функции выключены",
+            Duration = 3
+        })
+    end
+})
+
+-- ========== ЗАПУСК ==========
+Rayfield:Notify({
+    Title = "🐝 Bee Swarm Simulator",
+    Content = "Скрипт загружен!\nGitHub: zeix22334",
+    Duration = 5
+})
+
+print("✅ Bee Swarm Farm loaded! | GitHub: zeix22334")
